@@ -1,0 +1,6 @@
+.DS_Store
+.env
+qdrant_storage/
+hf_cache/
+__pycache__/
+*.pptx

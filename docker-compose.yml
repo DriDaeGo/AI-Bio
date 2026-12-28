@@ -1,0 +1,64 @@
+name: bio-rag
+
+services:
+  # 임베딩 서버 (bge-m3, GPU 1장 지정)
+  tei:
+    image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:89-1.8}
+    container_name: bio-rag-tei
+    command: ["--model-id", "BAAI/bge-m3", "--auto-truncate", "--max-client-batch-size", "64"]
+    volumes:
+      - ./hf_cache:/data
+    ports:
+      - "127.0.0.1:${TEI_PORT:-18081}:80"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_ID:-3}"]
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # 벡터DB
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: bio-rag-qdrant
+    volumes:
+      - ./qdrant_storage:/qdrant/storage
+    ports:
+      - "127.0.0.1:${QDRANT_PORT:-16333}:6333"
+    restart: unless-stopped
+
+  # 검색 웹 페이지 (http://localhost:${WEB_PORT}, 서버 내부 127.0.0.1에만 노출)
+  web:
+    build: .
+    container_name: bio-rag-web
+    command: ["uvicorn", "web:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      TEI_URL: http://tei:80
+      QDRANT_URL: http://qdrant:6333
+    volumes:
+      - .:/app
+    working_dir: /app
+    ports:
+      - "127.0.0.1:${WEB_PORT:-18000}:8000"
+    depends_on:
+      - tei
+      - qdrant
+    restart: unless-stopped
+
+  # 적재/검색 스크립트 실행용 (docker compose run --rm app python ingest.py ...)
+  app:
+    build: .
+    profiles: ["tools"]
+    environment:
+      TEI_URL: http://tei:80
+      QDRANT_URL: http://qdrant:6333
+      DATA_PROCESSED: /data/processed
+    volumes:
+      - .:/app
+      - ${BIO_DATA_ROOT:-/hdd_2/bio-data}/processed:/data/processed:ro
+    working_dir: /app
+    depends_on:
+      - tei
+      - qdrant
